@@ -1,21 +1,25 @@
 {
-  "teams": [
+  "deporte": "futbol",
+  "pais": "general",
+  "liga": "liga_ejemplo",
+  "temporada": "2026",
+  "participantes": [
     {
-      "id": 1,
-      "name": "Equipo A",
-      "stats": {
-        "wins": 5,
-        "draws": 2,
-        "losses": 1
+      "id": "p1",
+      "nombre": "Equipo A",
+      "metricas": {
+        "ataque": 1.45,
+        "defensa": 0.85,
+        "rendimiento_reciente": [1, 1, 0, 1, -1]
       }
     },
     {
-      "id": 2,
-      "name": "Equipo B",
-      "stats": {
-        "wins": 3,
-        "draws": 4,
-        "losses": 1
+      "id": "p2",
+      "nombre": "Equipo B",
+      "metricas": {
+        "ataque": 1.10,
+        "defensa": 1.20,
+        "rendimiento_reciente": [0, -1, 1, 0, -1]
       }
     }
   ]
