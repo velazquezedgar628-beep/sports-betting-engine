@@ -1,18 +1,25 @@
-def calcular_valor_apuesta(probabilidad_estimada, cuota_ofrecida):
+def calcular_ev(probabilidad_estimada, cuota_ofrecida):
     """
-    Calcula el valor esperado (Expected Value) de una apuesta.
-    Si el EV es mayor a 0, representa una apuesta con valor positivo.
+    Calcula el Valor Esperado (EV) de cualquier mercado o evento.
+    EV = (Probabilidad * Cuota) - 1
     """
+    if cuota_ofrecida <= 1 or probabilidad_estimada <= 0:
+        return 0.0
+    
     ev = (probabilidad_estimada * cuota_ofrecida) - 1
     return round(ev, 4)
 
-def evaluar_partido(equipo_a, equipo_b, prob_a, cuota_a):
-    ev_a = calcular_valor_apuesta(prob_a, cuota_a)
-    es_rentable = ev_a > 0
+def evaluar_mercado(nombre_evento, opcion, probabilidad_estimada, cuota_ofrecida):
+    """
+    Evalúa una opción de apuesta para cualquier deporte, liga o país.
+    """
+    ev = calcular_ev(probabilidad_estimada, cuota_ofrecida)
     
     return {
-        "partido": f"{equipo_a} vs {equipo_b}",
-        "cuota": cuota_a,
-        "ev": ev_a,
-        "apostar": es_rentable
+        "evento": nombre_evento,
+        "seleccion": opcion,
+        "cuota": cuota_ofrecida,
+        "probabilidad_estimada": probabilidad_estimada,
+        "ev": ev,
+        "es_rentable": ev > 0
     }
