@@ -1,8 +1,8 @@
-from src.engine import analizar_cobertura_equipos
+from src.engine import procesar_evento_generico
 
 def ejecucion_principal():
-    print("Iniciando sistema de análisis de apuestas...")
-    analizar_cobertura_equipos()
+    print("Iniciando motor estadístico abstracto de apuestas...")
+    procesar_evento_generico()
     print("Ejecución finalizada con éxito.")
 
 if __name__ == "__main__":
