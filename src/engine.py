@@ -1,4 +1,4 @@
-from data_loader import cargar_equipos
+from src.data_loader import cargar_equipos
 from config import CONFIG
 
 def analizar_cobertura_equipos():
