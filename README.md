@@ -32,16 +32,17 @@ python main.py --list-sports
 python main.py --sport soccer_epl --region eu --market h2h
 ```
 
-Usa la clave de deporte devuelta por `--list-sports`, por ejemplo `basketball_nba`. La primera versión integra el mercado principal `h2h` (ganador / 1X2); no simula partidos ni cuotas cuando la API falla o falta la clave.
+Usa la clave de deporte devuelta por `--list-sports`, por ejemplo `basketball_nba`. El cliente acepta cualquier clave de deporte y uno o varios mercados que soporte el proveedor (por ejemplo `h2h`, `spreads`, `totals`). La cobertura depende del deporte, la temporada, la región y la casa; el proveedor no ofrece todos los mercados para todos los eventos.
 
 ## Cómo se calculan las cifras
 
 - **Poisson 1X2:** amplía automáticamente los marcadores hasta cubrir la cola de probabilidad; el resultado se normaliza para sumar 100%. Los lambdas deben provenir de datos fiables antes de tratarlos como pronóstico.
-- **Probabilidad de referencia:** retira el margen de cada operador y toma la mediana de las probabilidades de las otras casas disponibles para ese evento.
+- **Probabilidad de referencia:** retira el margen de cada operador y toma la mediana de las probabilidades de las otras casas disponibles para el mismo mercado y línea.
+- **Tickets combinados:** `src/tickets.py` calcula cuotas combinadas e implícitas, EV cuando hay estimaciones por selección y una combinación independiente solo si cada evento está identificado de forma distinta. Para selecciones correlacionadas del mismo evento exige una probabilidad conjunta explícita.
 - **EV:** (p 	imes cuota - 1), como retorno neto esperado por unidad según esa referencia. El umbral de configuración de 2% se aplica antes de etiquetar una señal positiva.
 - **Kelly:** fracción del 25%, limitada a un máximo de 2% de banca. Es un cálculo ilustrativo y no una recomendación personalizada.
 
-Sin cuotas comparables de otro operador, el motor no genera una probabilidad por defecto ni una señal EV.
+Sin cuotas comparables de otro operador, el motor no genera una probabilidad por defecto ni una señal EV. Las probabilidades sin margen son una referencia derivada del mercado, no un modelo propio entrenado para predecir resultados. El repositorio todavía no incluye modelos calibrados por deporte ni una conexión visual entre estos cálculos y la página web.
 
 ## Validar cálculos y normalización
 
@@ -54,6 +55,7 @@ Las pruebas usan datos simulados fijos y no consumen créditos de API. Para prob
 ## Estructura
 
 - `src/analytics.py`: Poisson, retiro de margen, consenso, EV y Kelly.
-- `src/api_client.py`: cliente The Odds API v4 y normalización.
+- `src/api_client.py`: cliente The Odds API v4 y normalización de mercados disponibles.
+- `src/tickets.py`: evaluación de tickets simples y combinados con controles de correlación.
 - `src/engine.py`: evaluación de señales con los parámetros configurados.
 - `main.py`: interfaz de línea de comandos.
