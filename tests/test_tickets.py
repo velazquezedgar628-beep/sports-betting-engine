@@ -46,6 +46,25 @@ class TicketTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             evaluar_ticket([{"cuota_decimal": 2.0, "probabilidad_estimada": 1.2}])
 
+    def test_multi_leg_ticket_needs_event_ids_before_assuming_independence(self):
+        result = evaluar_ticket(
+            [
+                {"cuota_decimal": 2.0, "probabilidad_estimada": 0.6},
+                {"cuota_decimal": 2.0, "probabilidad_estimada": 0.6},
+            ]
+        )
+        self.assertIsNone(result["probabilidad_estimada_del_ticket"])
+        self.assertFalse(result["asume_independencia"])
+
+    def test_each_leg_probability_is_validated_individually(self):
+        with self.assertRaises(ValueError):
+            evaluar_ticket(
+                [
+                    {"event_id": "a", "cuota_decimal": 2.0, "probabilidad_estimada": 1.5},
+                    {"event_id": "b", "cuota_decimal": 2.0, "probabilidad_estimada": 0.5},
+                ]
+            )
+
     def test_no_vig_and_implied_probabilities_generalize_to_market_sizes(self):
         two_way = calcular_probabilidades_sin_vig({"Yes": 1.9, "No": 1.9})
         three_way = calcular_probabilidades_sin_vig({"H": 2.1, "D": 3.6, "A": 3.2})
