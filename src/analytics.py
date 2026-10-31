@@ -27,6 +27,11 @@ def _cuota_valida(cuota: float) -> float:
     return odds
 
 
+def calcular_probabilidad_implicita(cuota_decimal: float) -> float:
+    """Convierte una cuota decimal en probabilidad implícita bruta (1/cuota)."""
+    return 1 / _cuota_valida(cuota_decimal)
+
+
 def calcular_poisson(k: int, lambda_param: float) -> float:
     """Devuelve P(X=k) para una variable de Poisson."""
     rate = float(lambda_param)
@@ -119,7 +124,7 @@ def calcular_probabilidades_sin_vig(cuotas: Mapping[str, float]) -> dict[str, fl
     """Convierte cuotas decimales de un mismo operador en probabilidades sin margen."""
     if len(cuotas) < 2:
         raise ValueError("Se requieren al menos dos resultados para retirar el margen.")
-    implied = {name: 1 / _cuota_valida(price) for name, price in cuotas.items()}
+    implied = {name: calcular_probabilidad_implicita(price) for name, price in cuotas.items()}
     total = sum(implied.values())
     if not math.isfinite(total) or total <= 0:
         raise ValueError("Las cuotas no producen probabilidades válidas.")
