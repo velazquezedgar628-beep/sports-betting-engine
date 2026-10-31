@@ -1,33 +1,24 @@
+"""Configuración del motor. Las claves se leen del entorno, nunca de este archivo."""
+import os
+
 CONFIG = {
-    "engine_mode": "universal_projective",
-    "supported_sports": {
-        "futbol": {
-            "markets": ["1X2", "over_under_goals", "handicap_asiatico", "ambos_marcan"],
-            "leagues": "*"  # Permite cualquier país o liga del mundo
-        },
-        "baloncesto": {
-            "markets": ["moneyline", "hándicap_puntos", "total_puntos"],
-            "leagues": "*"
-        },
-        "tenis": {
-            "markets": ["ganador_partido", "hándicap_sets", "total_juegos"],
-            "leagues": "*"
-        },
-        "beisbol": {
-            "markets": ["runline", "moneyline", "total_carreras"],
-            "leagues": "*"
-        },
-        "mma_ufc": {
-            "markets": ["ganador_combate", "metodo_victoria", "total_asaltos"],
-            "leagues": "*"
-        },
-        "esports": {
-            "markets": ["ganador_mapa", "hándicap_mapas", "primera_sangre"],
-            "leagues": "*"
-        }
+    "odds_api": {
+        "base_url": "https://api.the-odds-api.com/v4",
+        "api_key_env": "ODDS_API_KEY",
+        "sport_key": os.getenv("ODDS_SPORT_KEY", "soccer_epl"),
+        "region": os.getenv("ODDS_REGION", "eu"),
+        "market": "h2h",
+        "timeout_seconds": 15,
     },
     "risk_management": {
-        "min_ev": 0.02,        # Valor esperado mínimo positivo (2%)
-        "kelly_criterion": True # Gestión de banca dinámica
-    }
+        # EV expresado como decimal: 0.02 equivale al 2%.
+        "min_ev": 0.02,
+        "kelly_fraction": 0.25,
+        # Límite defensivo del stake mostrado; no es una recomendación personalizada.
+        "max_stake_pct": 2.0,
+    },
+    "probability_source": (
+        "consenso mediano de probabilidades sin margen de otros operadores; "
+        "referencia de mercado, no pronóstico independiente"
+    ),
 }
