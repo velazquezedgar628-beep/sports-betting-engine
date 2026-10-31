@@ -1,45 +1,50 @@
-from src.analytics import (
-    estimar_probabilidades_poisson,
-    estimar_probabilidad_elo,
-    evaluar_mercado
-)
+"""Evaluación de cuotas frente a una referencia de mercado sin margen."""
+from __future__ import annotations
 
-def procesar_evento_universal(evento_data):
-    deporte = evento_data.get("deporte", "").lower()
-    pais = evento_data.get("pais", "Global")
-    liga = evento_data.get("liga", "General")
-    
-    print(f"--- PROCESANDO EVENTO: {deporte.upper()} | {pais} - {liga} ---")
-    
-    probabilidades = {}
-    if deporte in ["futbol", "baloncesto", "balonmano"]:
-        exp_home = evento_data.get("exp_home", 1.5)
-        exp_away = evento_data.get("exp_away", 1.0)
-        poisson_res = estimar_probabilidades_poisson(exp_home, exp_away)
-        probabilidades = poisson_res
-    elif deporte in ["tenis", "mma_ufc", "esports", "beisbol"]:
-        rating_a = evento_data.get("rating_a", 1500)
-        rating_b = evento_data.get("rating_b", 1500)
-        prob_a = estimar_probabilidad_elo(rating_a, rating_b)
-        probabilidades["home_win"] = prob_a
-        probabilidades["away_win"] = round(1 - prob_a, 4)
-        
-    mercados_evaluados = []
-    for mercado in evento_data.get("mercados", []):
-        opcion_key = mercado.get("opcion_key")
-        prob_estimada = probabilidades.get(opcion_key, mercado.get("probabilidad_estimada", 0.50))
-        
-        resultado = evaluar_mercado(
+from typing import Any
+
+from config import CONFIG
+from src.analytics import evaluar_mercado
+
+
+def procesar_evento_universal(
+    evento_data: dict[str, Any],
+    min_ev: float | None = None,
+    kelly_fraction: float | None = None,
+    max_stake_pct: float | None = None,
+) -> list[dict[str, Any]]:
+    """Evalúa cada precio de operador usando la probabilidad de otras casas."""
+    threshold = CONFIG["risk_management"]["min_ev"] if min_ev is None else min_ev
+    fraction = (
+        CONFIG["risk_management"]["kelly_fraction"]
+        if kelly_fraction is None
+        else kelly_fraction
+    )
+    stake_cap = (
+        CONFIG["risk_management"]["max_stake_pct"]
+        if max_stake_pct is None
+        else max_stake_pct
+    )
+
+    evaluated: list[dict[str, Any]] = []
+    for market in evento_data.get("mercados", []):
+        probability = market.get("probabilidad_estimada")
+        if probability is None:
+            # Nunca asignar una probabilidad neutra arbitraria a un mercado sin datos.
+            continue
+        result = evaluar_mercado(
             nombre_evento=evento_data.get("nombre_evento", "Evento"),
-            opcion=mercado.get("opcion_nombre"),
-            probabilidad_estimada=prob_estimada,
-            cuota_ofrecida=mercado.get("cuota_ofrecida", 1.0)
+            opcion=market.get("opcion_nombre", "Selección"),
+            probabilidad_estimada=probability,
+            cuota_ofrecida=market.get("cuota_ofrecida"),
+            min_ev=threshold,
+            kelly_fraction=fraction,
+            max_stake_pct=stake_cap,
         )
-        mercados_evaluados.append(resultado)
-        
-        if resultado["es_rentable"]:
-            print(f"✅ RENTABLE | {resultado['seleccion']} @ {resultado['cuota']} | Prob: {resultado['probabilidad_estimada']} | EV: {resultado['ev']} | Stake Kelly: {resultado['stake_recomendado_pct']}% del bankroll")
-        else:
-            print(f"❌ NO RENTABLE | {resultado['seleccion']} @ {resultado['cuota']} | EV: {resultado['ev']}")
-            
-    return mercados_evaluados
+        result["casa_apuestas"] = market.get("casa_apuestas")
+        result["probabilidad_origen"] = market.get(
+            "probabilidad_origen", evento_data.get("tipo_probabilidad")
+        )
+        result["es_referencia_de_mercado"] = True
+        evaluated.append(result)
+    return evaluated
