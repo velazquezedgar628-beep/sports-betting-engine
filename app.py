@@ -1,0 +1,160 @@
+"""Servidor web ligero que mantiene la clave de The Odds API en el servidor."""
+from __future__ import annotations
+
+import os
+import re
+import threading
+import time
+import unicodedata
+from collections import defaultdict, deque
+from pathlib import Path
+from typing import Any
+
+from flask import Flask, jsonify, request, send_from_directory
+
+from src.api_client import OddsAPIClient, OddsAPIError
+
+ROOT = Path(__file__).resolve().parent
+app = Flask(__name__, static_folder=None)
+CACHE_TTL_SECONDS = 300
+SPORTS_TTL_SECONDS = 3600
+MAX_REQUESTS_PER_MINUTE = 24
+ALLOWED_REGIONS = {"us", "us2", "uk", "eu", "au"}
+ALLOWED_MARKETS = {"h2h", "spreads", "totals"}
+_cache: dict[tuple[str, ...], tuple[float, Any]] = {}
+_requests: dict[str, deque[float]] = defaultdict(deque)
+_lock = threading.Lock()
+
+
+def _cache_get(key: tuple[str, ...], ttl: int) -> Any | None:
+    with _lock:
+        item = _cache.get(key)
+        if item and time.time() - item[0] < ttl:
+            return item[1]
+        _cache.pop(key, None)
+    return None
+
+
+def _cache_set(key: tuple[str, ...], value: Any) -> None:
+    with _lock:
+        _cache[key] = (time.time(), value)
+
+
+def _rate_limited() -> bool:
+    now = time.time()
+    address = request.headers.get("CF-Connecting-IP") or request.remote_addr or "unknown"
+    with _lock:
+        recent = _requests[address]
+        while recent and now - recent[0] >= 60:
+            recent.popleft()
+        if len(recent) >= MAX_REQUESTS_PER_MINUTE:
+            return True
+        recent.append(now)
+    return False
+
+
+def _active_sports() -> list[dict[str, Any]]:
+    key = ("sports",)
+    cached = _cache_get(key, SPORTS_TTL_SECONDS)
+    if cached is not None:
+        return cached
+    sports = OddsAPIClient().obtener_deportes()
+    active = [
+        {"key": item.get("key"), "title": item.get("title"), "group": item.get("group")}
+        for item in sports
+        if item.get("active") and item.get("key") and item.get("title")
+    ]
+    _cache_set(key, active)
+    return active
+
+
+def _normalizar(text: str) -> str:
+    folded = unicodedata.normalize("NFD", text.casefold())
+    return "".join(char for char in folded if unicodedata.category(char) != "Mn")
+
+
+def _error(message: str, status: int):
+    return jsonify({"error": message}), status
+
+
+@app.get("/")
+def home():
+    return send_from_directory(ROOT, "index.html")
+
+
+@app.get("/api/status")
+def status():
+    return jsonify({
+        "provider": "The Odds API",
+        "configured": bool(os.getenv("ODDS_API_KEY")),
+        "mode": "live" if os.getenv("ODDS_API_KEY") else "needs_api_key",
+    })
+
+
+@app.get("/api/sports")
+def sports():
+    if _rate_limited():
+        return _error("Límite temporal de consultas alcanzado. Intenta en un minuto.", 429)
+    try:
+        return jsonify({"sports": _active_sports(), "source": "The Odds API"})
+    except OddsAPIError as exc:
+        code = 503 if not os.getenv("ODDS_API_KEY") else 502
+        return _error(str(exc), code)
+
+
+@app.get("/api/search")
+def search():
+    if _rate_limited():
+        return _error("Límite temporal de consultas alcanzado. Intenta en un minuto.", 429)
+
+    query = request.args.get("q", "").strip()
+    sport_key = request.args.get("sport_key", "soccer_epl").strip().lower()
+    region = request.args.get("region", "eu").strip().lower()
+    markets = request.args.get("markets", "h2h").strip().lower()
+
+    if len(query) < 2:
+        return _error("Escribe al menos dos caracteres para buscar.", 400)
+    if len(query) > 80 or not re.fullmatch(r"[a-z0-9_]+", sport_key):
+        return _error("Parámetros de búsqueda inválidos.", 400)
+    if region not in ALLOWED_REGIONS:
+        return _error("Región no soportada.", 400)
+    market_list = [market.strip() for market in markets.split(",")]
+    if not market_list or len(market_list) > 3 or any(m not in ALLOWED_MARKETS for m in market_list):
+        return _error("Mercado no soportado.", 400)
+
+    try:
+        available = _active_sports()
+        if sport_key not in {item["key"] for item in available}:
+            return _error("Ese deporte o torneo no está activo en la fuente.", 404)
+
+        cache_key = ("events", sport_key, region, ",".join(market_list))
+        events = _cache_get(cache_key, CACHE_TTL_SECONDS)
+        if events is None:
+            events = OddsAPIClient().obtener_cuotas_evento(
+                deporte=sport_key, region=region, mercados=",".join(market_list)
+            )
+            _cache_set(cache_key, events)
+
+        term = _normalizar(query)
+        matches = [
+            event for event in events
+            if term in _normalizar(
+                " ".join(str(event.get(field, "")) for field in
+                         ("nombre_evento", "liga", "local", "visitante", "deporte"))
+            )
+        ]
+        return jsonify({
+            "query": query,
+            "sport_key": sport_key,
+            "events": matches[:20],
+            "source": "The Odds API",
+            "cached_seconds": CACHE_TTL_SECONDS,
+            "probability_note": "Referencia de mercado sin margen; no pronóstico independiente.",
+        })
+    except OddsAPIError as exc:
+        code = 503 if not os.getenv("ODDS_API_KEY") else 502
+        return _error(str(exc), code)
+
+
+if __name__ == "__main__":
+    app.run(host="127.0.0.1", port=int(os.getenv("PORT", "8000")), debug=False)
