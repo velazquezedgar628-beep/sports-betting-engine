@@ -34,6 +34,28 @@ python main.py --sport soccer_epl --region eu --market h2h
 
 Usa la clave de deporte devuelta por `--list-sports`, por ejemplo `basketball_nba`. El cliente acepta cualquier clave de deporte y uno o varios mercados que soporte el proveedor (por ejemplo `h2h`, `spreads`, `totals`). La cobertura depende del deporte, la temporada, la región y la casa; el proveedor no ofrece todos los mercados para todos los eventos.
 
+## Sitio web conectado a datos
+
+La página se sirve desde el backend Flask. El navegador nunca recibe `ODDS_API_KEY`; el servidor la lee de su entorno y consulta The Odds API.
+
+### Ejecutar en local (PowerShell)
+
+```powershell
+python -m pip install -r requirements.txt
+$env:ODDS_API_KEY = "tu-clave"
+python app.py
+```
+
+Abre [http://127.0.0.1:8000](http://127.0.0.1:8000). No guardes la clave en `index.html`, en archivos versionados ni en mensajes. Para una vista de demostración sin servidor ni clave, abre `outputs/sports-betting-engine-preview.html`; esa modalidad usa datos de muestra.
+
+### Despliegue en Render
+
+El archivo `render.yaml` prepara un servicio web gratuito. En Render conecta el repositorio privado y crea el servicio desde ese Blueprint. En **Environment**, agrega `ODDS_API_KEY) como valor secreto y vuelve a desplegar; no lo agregues al YAML ni al repositorio. Render puede detener los servicios gratuitos tras inactividad, así que la primera carga puede tardar. La clave y las cuotas deben configurarse antes de que el buscador pueda mostrar datos actuales.
+
+### Alcance y consumo
+
+El buscador consulta eventos de la competición elegida. La lista de competiciones se obtiene del proveedor; cuotas y eventos disponibles cambian por deporte, temporada y región. La página no consulta todos los torneos simultáneamente para evitar consumir créditos innecesariamente. El backend conserva la respuesta por cinco minutos. Las probabilidades mostradas son referencias de mercado, no pronósticos independientes.
+
 ## Cómo se calculan las cifras
 
 - **Poisson 1X2:** amplía automáticamente los marcadores hasta cubrir la cola de probabilidad; el resultado se normaliza para sumar 100%. Los lambdas deben provenir de datos fiables antes de tratarlos como pronóstico.
