@@ -50,7 +50,7 @@ Abre [http://127.0.0.1:8000](http://127.0.0.1:8000). No guardes la clave en `ind
 
 ### Despliegue en Render
 
-El archivo `render.yaml` prepara un servicio web gratuito. En Render conecta el repositorio privado y crea el servicio desde ese Blueprint. En **Environment**, agrega `ODDS_API_KEY) como valor secreto y vuelve a desplegar; no lo agregues al YAML ni al repositorio. Render puede detener los servicios gratuitos tras inactividad, así que la primera carga puede tardar. La clave y las cuotas deben configurarse antes de que el buscador pueda mostrar datos actuales.
+El archivo `render.yaml` prepara un servicio web gratuito. En Render conecta el repositorio privado y crea el servicio desde ese Blueprint. En **Environment**, agrega `ODDS_API_KEY` como valor secreto y vuelve a desplegar; no lo agregues al YAML ni al repositorio. Render puede detener los servicios gratuitos tras inactividad, así que la primera carga puede tardar. La clave y las cuotas deben configurarse antes de que el buscador pueda mostrar datos actuales.
 
 ### Alcance y consumo
 
