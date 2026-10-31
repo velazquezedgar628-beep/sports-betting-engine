@@ -42,7 +42,7 @@ def _cache_set(key: tuple[str, ...], value: Any) -> None:
 
 def _rate_limited() -> bool:
     now = time.time()
-    address = request.headers.get("CF-Connecting-IP") or request.remote_addr or "unknown"
+    address = request.remote_addr or "unknown"
     with _lock:
         recent = _requests[address]
         while recent and now - recent[0] >= 60:
@@ -97,6 +97,46 @@ def sports():
         return _error("Límite temporal de consultas alcanzado. Intenta en un minuto.", 429)
     try:
         return jsonify({"sports": _active_sports(), "source": "The Odds API"})
+    except OddsAPIError as exc:
+        code = 503 if not os.getenv("ODDS_API_KEY") else 502
+        return _error(str(exc), code)
+
+
+@app.get("/api/events")
+def events():
+    if _rate_limited():
+        return _error("Límite temporal de consultas alcanzado. Intenta en un minuto.", 429)
+    sport_key = request.args.get("sport_key", "soccer_epl").strip().lower()
+    region = request.args.get("region", "eu").strip().lower()
+    markets = request.args.get("markets", "h2h").strip().lower()
+
+    if not re.fullmatch(r"[a-z0-9_]+", sport_key):
+        return _error("Deporte inválido.", 400)
+    if region not in ALLOWED_REGIONS:
+        return _error("Región no soportada.", 400)
+    market_list = [market.strip() for market in markets.split(",")]
+    if not market_list or len(market_list) > 3 or any(m not in ALLOWED_MARKETS for m in market_list):
+        return _error("Mercado no soportado.", 400)
+
+    try:
+        available = _active_sports()
+        if sport_key not in {item["key"] for item in available}:
+            return _error("Ese deporte o torneo no está activo en la fuente.", 404)
+        cache_key = ("events", sport_key, region, ",".join(market_list))
+        data = _cache_get(cache_key, CACHE_TTL_SECONDS)
+        cached = data is not None
+        if data is None:
+            data = OddsAPIClient().obtener_cuotas_evento(
+                deporte=sport_key, region=region, mercados=",".join(market_list)
+            )
+            _cache_set(cache_key, data)
+        return jsonify({
+            "sport_key": sport_key,
+            "events": data,
+            "source": "The Odds API",
+            "cached": cached,
+            "cache_seconds": CACHE_TTL_SECONDS,
+        })
     except OddsAPIError as exc:
         code = 503 if not os.getenv("ODDS_API_KEY") else 502
         return _error(str(exc), code)
