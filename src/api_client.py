@@ -1,8 +1,4 @@
-"""Cliente The Odds API v4 y normalización de eventos/cuotas.
-
-La referencia de probabilidad para cada cuota se calcula con el consenso sin
-margen de los demás operadores disponibles para el mismo evento y mercado.
-"""
+"""Cliente The Odds API v4 y normalización multi-deporte de cuotas."""
 from __future__ import annotations
 
 import os
@@ -18,8 +14,23 @@ class OddsAPIError(RuntimeError):
     """Error de configuración, transporte o respuesta del proveedor."""
 
 
-def normalizar_eventos_odds(payload: Any, sport_title: str | None = None) -> list[dict[str, Any]]:
-    """Normaliza la respuesta del endpoint /odds de The Odds API."""
+def _line_signature(market_key: str, outcomes: list[dict[str, Any]]) -> tuple[Any, ...]:
+    selections = []
+    for outcome in outcomes:
+        name = str(outcome.get("name", "")).strip().casefold()
+        point = outcome.get("point")
+        try:
+            normalized_point = round(float(point), 4) if point is not None else None
+        except (TypeError, ValueError):
+            normalized_point = None
+        selections.append((name, normalized_point))
+    return market_key, tuple(sorted(selections))
+
+
+def normalizar_eventos_odds(
+    payload: Any, sport_title: str | None = None
+) -> list[dict[str, Any]]:
+    """Normaliza mercados actuales devueltos por el endpoint /odds."""
     if not isinstance(payload, list):
         raise OddsAPIError("La respuesta del proveedor no es una lista de eventos.")
 
@@ -29,75 +40,104 @@ def normalizar_eventos_odds(payload: Any, sport_title: str | None = None) -> lis
             continue
         sport_key = raw.get("sport_key", "")
         title = sport_title or raw.get("sport_title") or sport_key or "Deporte"
-        home = raw.get("home_team")
-        away = raw.get("away_team")
+        home, away = raw.get("home_team"), raw.get("away_team")
         if not home or not away:
             continue
 
-        book_odds: dict[str, dict[str, float]] = {}
-        book_titles: dict[str, str] = {}
+        # market group -> bookmaker -> quotes for one identical line.
+        groups: dict[tuple[Any, ...], dict[str, Any]] = {}
         for bookmaker in raw.get("bookmakers", []):
             if not isinstance(bookmaker, dict):
                 continue
             bookmaker_key = bookmaker.get("key")
             if not bookmaker_key:
                 continue
-            market = next(
-                (
-                    item for item in bookmaker.get("markets", [])
-                    if item.get("key") == "h2h"
-                ),
-                None,
-            )
-            if not market:
-                continue
-            outcomes: dict[str, float] = {}
-            for outcome in market.get("outcomes", []):
-                if not isinstance(outcome, dict):
+            for source_market in bookmaker.get("markets", []):
+                if not isinstance(source_market, dict):
                     continue
-                name, price = outcome.get("name"), outcome.get("price")
-                if not name:
+                market_key = source_market.get("key")
+                outcomes = source_market.get("outcomes", [])
+                if not market_key or not isinstance(outcomes, list) or len(outcomes) < 2:
                     continue
-                try:
-                    value = float(price)
-                except (TypeError, ValueError):
+
+                parsed: dict[str, tuple[str, float, float | None]] = {}
+                for outcome in outcomes:
+                    if not isinstance(outcome, dict) or not outcome.get("name"):
+                        continue
+                    try:
+                        price = float(outcome.get("price"))
+                    except (TypeError, ValueError):
+                        continue
+                    if price <= 1:
+                        continue
+                    name = str(outcome["name"]).strip()
+                    point_value = outcome.get("point")
+                    try:
+                        point = float(point_value) if point_value is not None else None
+                    except (TypeError, ValueError):
+                        continue
+                    outcome_key = f"{name}|{point:g}" if point is not None else name
+                    parsed[outcome_key] = (name, price, point)
+                if len(parsed) < 2:
                     continue
-                if value > 1:
-                    outcomes[str(name)] = value
-            if len(outcomes) >= 2:
-                book_odds[bookmaker_key] = outcomes
-                book_titles[bookmaker_key] = bookmaker.get("title", bookmaker_key)
+
+                signature = _line_signature(
+                    str(market_key),
+                    [
+                        {"name": item[0], "point": item[2]}
+                        for item in parsed.values()
+                    ],
+                )
+                group = groups.setdefault(
+                    signature,
+                    {
+                        "market_key": str(market_key),
+                        "outcomes": {
+                            key: {"nombre": value[0], "point": value[2]}
+                            for key, value in parsed.items()
+                        },
+                        "books": {},
+                    },
+                )
+                group["books"][bookmaker_key] = {
+                    "title": bookmaker.get("title", bookmaker_key),
+                    "odds": {key: value[1] for key, value in parsed.items()},
+                }
 
         markets: list[dict[str, Any]] = []
-        for bookmaker_key, outcomes in book_odds.items():
-            alternatives = {
-                key: odds
-                for key, odds in book_odds.items()
-                if key != bookmaker_key and set(odds) == set(outcomes)
-            }
-            if not alternatives:
-                # Sin otra casa para comparar, no se presenta EV relativo.
-                continue
-            try:
-                consensus = calcular_probabilidades_consenso(alternatives)
-            except ValueError:
-                continue
-
-            for selection, price in outcomes.items():
-                probability = consensus.get(selection)
-                if probability is None:
+        for group in groups.values():
+            all_books = group["books"]
+            for bookmaker_key, bookmaker_data in all_books.items():
+                alternatives = {
+                    key: data["odds"]
+                    for key, data in all_books.items()
+                    if key != bookmaker_key
+                    and set(data["odds"]) == set(bookmaker_data["odds"])
+                }
+                if not alternatives:
                     continue
-                markets.append(
-                    {
-                        "opcion_key": selection,
-                        "opcion_nombre": selection,
-                        "cuota_ofrecida": price,
-                        "casa_apuestas": book_titles[bookmaker_key],
-                        "casa_key": bookmaker_key,
-                        "probabilidad_estimada": probability,
-                        "probabilidad_origen": "consenso_sin_vig_excluye_casa",
-                    }
-                )
+                try:
+                    consensus = calcular_probabilidades_consenso(alternatives)
+                except ValueError:
+                    continue
+
+                for outcome_key, price in bookmaker_data["odds"].items():
+                    item = group["outcomes"][outcome_key]
+                    markets.append(
+                        {
+                            "tipo_mercado": group["market_key"],
+                            "linea": item["point"],
+                            "opcion_key": outcome_key,
+                            "opcion_nombre": item["nombre"],
+                            "cuota_ofrecida": price,
+                            "casa_apuestas": bookmaker_data["title"],
+                            "casa_key": bookmaker_key,
+                            "probabilidad_estimada": consensus[outcome_key],
+                            "probabilidad_origen": (
+                                "consenso_sin_vig_excluye_casa"
+                            ),
+                        }
+                    )
 
         events.append(
             {
@@ -110,7 +150,9 @@ def normalizar_eventos_odds(payload: Any, sport_title: str | None = None) -> lis
                 "visitante": away,
                 "inicio": raw.get("commence_time"),
                 "fuente": "The Odds API",
-                "tipo_probabilidad": "consenso de mercado sin margen; no pronóstico independiente",
+                "tipo_probabilidad": (
+                    "consenso de mercado sin margen; no pronóstico independiente"
+                ),
                 "mercados": markets,
             }
         )
