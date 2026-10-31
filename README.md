@@ -56,6 +56,18 @@ El archivo `render.yaml` prepara un servicio web gratuito. En Render conecta el 
 
 El buscador consulta eventos de la competición elegida. La lista de competiciones se obtiene del proveedor; cuotas y eventos disponibles cambian por deporte, temporada y región. La página no consulta todos los torneos simultáneamente para evitar consumir créditos innecesariamente. El backend conserva la respuesta por cinco minutos. Las probabilidades mostradas son referencias de mercado, no pronósticos independientes.
 
+## Continuar en GitLab Free y publicar la demo
+
+El archivo `.gitlab-ci.yml` prepara GitLab Pages para publicar `index.html`. El repositorio puede permanecer privado y la web puede configurarse para que sea visible para todos.
+
+1. Crea una cuenta en [GitLab.com](https://gitlab.com/).
+2. Ve a **Create new → New project/repository → Import project → GitHub**.
+3. Autoriza GitLab con tu cuenta GitHub y selecciona `sports-betting-engine`. GitLab importará el repositorio privado y su historial.
+4. En GitLab, abre **Build → Pipelines** y espera a que termine la publicación.
+5. En **Deploy → Pages**, consulta la dirección `gitlab.io). Si quieres que la web sea pública mientras el código queda privado, configura Pages para que el acceso de la web sea **Everyone**.
+
+La web de Pages es una demostración estática con equipos y eventos de ejemplo. GitLab Pages no ejecuta el servidor Flask ni guarda la clave de The Odds API. Para cuotas reales, ejecuta el backend localmente o despliega el servidor y guarda la clave en el panel seguro del proveedor.
+
 ## Cómo se calculan las cifras
 
 - **Poisson 1X2:** amplía automáticamente los marcadores hasta cubrir la cola de probabilidad; el resultado se normaliza para sumar 100%. Los lambdas deben provenir de datos fiables antes de tratarlos como pronóstico.
