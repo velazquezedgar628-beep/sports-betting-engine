@@ -86,10 +86,50 @@ python -m unittest discover -s tests -v
 
 Las pruebas usan datos simulados fijos y no consumen créditos de API. Para probar datos en vivo, configura `ODDS_API_KEY` y ejecuta el comando de ejemplo.
 
+## Capa de inteligencia e ingesta histórica
+
+El backend incluye una primera estructura de ingesta que conserva procedencia, crea un índice local y analiza tendencias observadas:
+
+```mermaid
+flowchart LR
+    A[APIs, archivos y feeds autorizados] --> B[Conectores por fuente]
+    B --> C[Contrato canónico y validación]
+    C --> D[(Índice histórico + snapshots)]
+    D --> E[Búsqueda y tendencias]
+    D --> F[Modelos por deporte]
+    F --> G[Evaluación temporal y registro de versiones]
+    E --> H[API del backend]
+    G --> H
+    H --> I[Dashboard]
+```
+
+- `src/intelligence/contracts.py` define el formato común de fuente y registro.
+- `src/intelligence/registry.py` permite registrar conectores independientes.
+- `src/intelligence/sources.py` integra The Odds API para cuotas y Football-Data para resultados históricos de fútbol.
+- `src/intelligence/pipeline.py` coordina la ingesta y registra ejecuciones exitosas o fallidas.
+- `src/intelligence/store.py` persiste eventos, resultados y snapshots de cuotas en SQLite, con índices para consultas rápidas y deduplicación de resultados.
+- `src/intelligence/trends.py` detecta movimientos observados de cuotas en una ventana temporal.
+- `src/intelligence/modeling.py` define contratos de modelos por deporte y evaluación cronológica walk-forward con Brier y log-loss, sin mezclar futuro con pasado.
+- `model_registry` y `model_forecasts` conservan la versión del modelo, su periodo de entrenamiento, métricas y predicciones emitidas para poder auditar y comparar.
+
+La base local se guarda en `data/intelligence/sports.sqlite3` (se puede cambiar con `INTELLIGENCE_DB_PATH`) y no se sube al repositorio. Comandos iniciales:
+
+```powershell
+python -m src.intelligence.cli overview
+python -m src.intelligence.cli football-data --league-code E0 --season-code 2526
+$env:ODDS_API_KEY = "tu-clave"
+python -m src.intelligence.cli odds --sport-key soccer_epl --region eu --markets h2h
+```
+
+El backend expone `/api/intelligence/overview`, `/api/intelligence/trends?hours=24&sport_key=soccer_epl`, `/api/intelligence/search?q=Arsenal` y `/api/intelligence/history?q=Arsenal`. Las respuestas de cuotas nuevas recibidas por el servidor se guardan como snapshots; las tendencias requieren al menos dos observaciones del mismo mercado. Cada consulta nueva al proveedor puede consumir créditos. La ingesta histórica es manual por ahora, no un rastreador web permanente.
+
+Esto es una base de inteligencia, no un modelo ya entrenado: cada deporte necesita históricos suficientes, resultados correctamente asociados y evaluación fuera de muestra antes de mostrar pronósticos. La publicación actual de GitLab Pages es solo estática; estos endpoints funcionan al ejecutar Flask localmente o desplegar el backend. No se rastrean indiscriminadamente sitios, blogs o casas de apuestas. Cada fuente nueva requiere un conector compatible que respete sus APIs, licencias, permisos y límites; los alias entre proveedores deben revisarse para no fusionar entidades incorrectas. SQLite sirve para empezar en local; para despliegue multiusuario con volumen, convendrá pasar el almacenamiento a PostgreSQL y ejecutar la ingesta en tareas programadas.
+
 ## Estructura
 
 - `src/analytics.py`: Poisson, retiro de margen, consenso, EV y Kelly.
 - `src/api_client.py`: cliente The Odds API v4 y normalización de mercados disponibles.
 - `src/tickets.py`: evaluación de tickets simples y combinados con controles de correlación.
 - `src/engine.py`: evaluación de señales con los parámetros configurados.
+- `src/intelligence/`: conectores, almacenamiento, índice, tendencias y evaluación temporal de modelos.
 - `main.py`: interfaz de línea de comandos.

@@ -3,3 +3,7 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+data/intelligence/
+data/raw/football_data/
+*.sqlite3-wal
+*.sqlite3-shm

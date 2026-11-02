@@ -3,16 +3,22 @@ from __future__ import annotations
 
 import os
 import re
+import sqlite3
 import threading
 import time
 import unicodedata
 from collections import defaultdict, deque
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
 from flask import Flask, jsonify, request, send_from_directory
 
 from src.api_client import OddsAPIClient, OddsAPIError
+from src.intelligence.store import IntelligenceStore
+from src.intelligence.sources import odds_event_to_record
+from src.intelligence.trends import TrendAnalyzer
+from src.intelligence.contracts import utc_now
 
 ROOT = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder=None)
@@ -77,6 +83,27 @@ def _error(message: str, status: int):
     return jsonify({"error": message}), status
 
 
+@lru_cache(maxsize=1)
+def _intelligence_store() -> IntelligenceStore:
+    return IntelligenceStore()
+
+
+def _capture_odds_snapshot(sport_key: str, events_data: list[dict[str, Any]]) -> None:
+    """Guarda una respuesta fresca sin interrumpir la consulta si falla el índice."""
+    try:
+        store = _intelligence_store()
+        records = [odds_event_to_record(event, sport_key) for event in events_data]
+        run_id = store.start_run("the_odds_api", utc_now())
+        try:
+            store.ingest_batch(records)
+            store.finish_run(run_id, "success", len(records), None)
+        except (OSError, sqlite3.Error, ValueError) as exc:
+            store.finish_run(run_id, "error", 0, str(exc)[:1000])
+            raise
+    except (OSError, sqlite3.Error, ValueError):
+        app.logger.exception("No se pudo guardar el snapshot de cuotas.")
+
+
 @app.get("/")
 def home():
     return send_from_directory(ROOT, "index.html")
@@ -89,6 +116,91 @@ def status():
         "configured": bool(os.getenv("ODDS_API_KEY")),
         "mode": "live" if os.getenv("ODDS_API_KEY") else "needs_api_key",
     })
+
+
+@app.get("/api/intelligence/overview")
+def intelligence_overview():
+    """Cobertura indexada, snapshots, históricos y salud de las fuentes."""
+    if _rate_limited():
+        return _error("Límite temporal de consultas alcanzado. Intenta en un minuto.", 429)
+    try:
+        return jsonify(_intelligence_store().overview())
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        return _error(f"No se pudo consultar el índice deportivo: {exc}", 503)
+
+
+@app.get("/api/intelligence/trends")
+def intelligence_trends():
+    """Devuelve movimientos observados de cuota con trazabilidad temporal."""
+    if _rate_limited():
+        return _error("Límite temporal de consultas alcanzado. Intenta en un minuto.", 429)
+    try:
+        hours = int(request.args.get("hours", "24"))
+        limit = int(request.args.get("limit", "25"))
+    except ValueError:
+        return _error("hours y limit deben ser números enteros.", 400)
+    sport_key = request.args.get("sport_key", "").strip().lower() or None
+    try:
+        signals = TrendAnalyzer(_intelligence_store()).market_movements(
+            hours=hours, sport_key=sport_key, limit=limit
+        )
+        return jsonify({
+            "signals": signals,
+            "count": len(signals),
+            "window_hours": hours,
+            "sport_key": sport_key,
+            "interpretation": "Movimientos descriptivos de cuotas observadas; no son pronósticos independientes.",
+        })
+    except ValueError as exc:
+        return _error(str(exc), 400)
+    except (OSError, sqlite3.Error) as exc:
+        return _error(f"No se pudo consultar el índice deportivo: {exc}", 503)
+
+
+@app.get("/api/intelligence/search")
+def intelligence_search():
+    """Busca en el índice local de eventos y resultados ya ingeridos."""
+    if _rate_limited():
+        return _error("Límite temporal de consultas alcanzado. Intenta en un minuto.", 429)
+    query = request.args.get("q", "").strip()
+    if len(query) < 2 or len(query) > 100:
+        return _error("La búsqueda debe tener entre 2 y 100 caracteres.", 400)
+    try:
+        limit = int(request.args.get("limit", "20"))
+    except ValueError:
+        return _error("limit debe ser un número entero.", 400)
+    sport_key = request.args.get("sport_key", "").strip().lower() or None
+    if sport_key and not re.fullmatch(r"[a-z0-9_]+", sport_key):
+        return _error("Deporte inválido.", 400)
+    try:
+        results = _intelligence_store().search_events(query, sport_key, limit)
+        return jsonify({"query": query, "count": len(results), "events": results,
+                        "source": "índice local; solo contenido previamente ingerido"})
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        return _error(f"No se pudo consultar el índice deportivo: {exc}", 503)
+
+
+@app.get("/api/intelligence/history")
+def intelligence_history():
+    """Consulta resultados históricos ya indexados para equipos o participantes."""
+    if _rate_limited():
+        return _error("Límite temporal de consultas alcanzado. Intenta en un minuto.", 429)
+    query = request.args.get("q", "").strip()
+    if len(query) < 2 or len(query) > 100:
+        return _error("La búsqueda debe tener entre 2 y 100 caracteres.", 400)
+    try:
+        limit = int(request.args.get("limit", "20"))
+    except ValueError:
+        return _error("limit debe ser un número entero.", 400)
+    sport_key = request.args.get("sport_key", "").strip().lower() or None
+    if sport_key and not re.fullmatch(r"[a-z0-9_]+", sport_key):
+        return _error("Deporte inválido.", 400)
+    try:
+        results = _intelligence_store().search_results(query, sport_key, limit)
+        return jsonify({"query": query, "count": len(results), "results": results,
+                        "source": "resultados históricos ingeridos"})
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        return _error(f"No se pudo consultar el histórico deportivo: {exc}", 503)
 
 
 @app.get("/api/sports")
@@ -130,6 +242,7 @@ def events():
                 deporte=sport_key, region=region, mercados=",".join(market_list)
             )
             _cache_set(cache_key, data)
+            _capture_odds_snapshot(sport_key, data)
         return jsonify({
             "sport_key": sport_key,
             "events": data,
@@ -174,6 +287,7 @@ def search():
                 deporte=sport_key, region=region, mercados=",".join(market_list)
             )
             _cache_set(cache_key, events)
+            _capture_odds_snapshot(sport_key, events)
 
         term = _normalizar(query)
         matches = [
