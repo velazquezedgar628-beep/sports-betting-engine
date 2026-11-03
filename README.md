@@ -1,6 +1,6 @@
-# Sports Betting Engine
+# PULSE — InsideSports
 
-Motor de análisis de cuotas actuales. Compara precios de varios operadores con la mediana de sus probabilidades implícitas sin margen. La salida es una referencia relativa al mercado, **no un pronóstico independiente ni una garantía de ganancia**.
+**Feel the game.** PULSE es una plataforma de inteligencia deportiva que reúne cuotas actuales y probabilidades de referencia para ayudar a leer cada partido con claridad. Compara precios entre operadores y resume señales del mercado en una experiencia fácil de consultar. La salida es una referencia relativa al mercado, **no un pronóstico independiente ni una garantía de ganancia**.
 
 ## Requisitos
 
@@ -52,9 +52,13 @@ Abre [http://127.0.0.1:8000](http://127.0.0.1:8000). No guardes la clave en `ind
 
 El archivo `render.yaml` prepara un servicio web gratuito. En Render conecta el repositorio privado y crea el servicio desde ese Blueprint. En **Environment**, agrega `ODDS_API_KEY` como valor secreto y vuelve a desplegar; no lo agregues al YAML ni al repositorio. Render puede detener los servicios gratuitos tras inactividad, así que la primera carga puede tardar. La clave y las cuotas deben configurarse antes de que el buscador pueda mostrar datos actuales.
 
-### Alcance y consumo
+### Alcance de la demo gratuita
 
-El buscador consulta eventos de la competición elegida. La lista de competiciones se obtiene del proveedor; cuotas y eventos disponibles cambian por deporte, temporada y región. La página no consulta todos los torneos simultáneamente para evitar consumir créditos innecesariamente. El backend conserva la respuesta por cinco minutos. Las probabilidades mostradas son referencias de mercado, no pronósticos independientes.
+La demo consulta bajo demanda cinco deportes con cobertura en The Odds API: fútbol, críquet, baloncesto, tenis y béisbol. El catálogo muestra las competiciones que ofrece el proveedor para esos deportes; las que estén fuera de temporada se identifican y no se pueden consultar hasta que vuelvan a tener cuotas. No existe una clasificación mundial única de popularidad; esta selección prioriza audiencia amplia y cobertura disponible en el feed.
+
+Cada consulta se hace al elegir una competición o pulsar **Consultar datos actuales**. El backend conserva la respuesta solo en memoria durante 60 segundos para no repetir solicitudes idénticas; no se escribe en SQLite ni se mantiene historial permanente. La demo no consulta todos los torneos a la vez ni ejecuta sondeos en segundo plano, para proteger la cuota gratuita. El catálogo se actualiza en memoria cada hora. La clave del proveedor solo vive en el servidor.
+
+Las probabilidades mostradas son consenso de mercado sin margen, calculado con las otras casas que ofrecen el mismo mercado y línea. Son una referencia estadística derivada de cuotas, no un pronóstico independiente ni una garantía de valor. La cuota puede cambiar entre la consulta y su verificación en la casa.
 
 ## Continuar en GitLab Free y publicar la demo
 
@@ -86,9 +90,9 @@ python -m unittest discover -s tests -v
 
 Las pruebas usan datos simulados fijos y no consumen créditos de API. Para probar datos en vivo, configura `ODDS_API_KEY` y ejecuta el comando de ejemplo.
 
-## Capa de inteligencia e ingesta histórica
+## Base de inteligencia (no activada en la demo)
 
-El backend incluye una primera estructura de ingesta que conserva procedencia, crea un índice local y analiza tendencias observadas:
+El repositorio conserva módulos experimentales para futuras fuentes, modelos y evaluación. La aplicación web de demostración no los ejecuta y no guarda historial. La estructura prevista es:
 
 ```mermaid
 flowchart LR
@@ -105,23 +109,22 @@ flowchart LR
 
 - `src/intelligence/contracts.py` define el formato común de fuente y registro.
 - `src/intelligence/registry.py` permite registrar conectores independientes.
-- `src/intelligence/sources.py` integra The Odds API para cuotas y Football-Data para resultados históricos de fútbol.
+- `src/intelligence/sources.py` define conectores para fuentes; antes de habilitar cada uno hay que comprobar su licencia y condiciones de uso.
 - `src/intelligence/pipeline.py` coordina la ingesta y registra ejecuciones exitosas o fallidas.
 - `src/intelligence/store.py` persiste eventos, resultados y snapshots de cuotas en SQLite, con índices para consultas rápidas y deduplicación de resultados.
 - `src/intelligence/trends.py` detecta movimientos observados de cuotas en una ventana temporal.
 - `src/intelligence/modeling.py` define contratos de modelos por deporte y evaluación cronológica walk-forward con Brier y log-loss, sin mezclar futuro con pasado.
 - `model_registry` y `model_forecasts` conservan la versión del modelo, su periodo de entrenamiento, métricas y predicciones emitidas para poder auditar y comparar.
 
-La base local se guarda en `data/intelligence/sports.sqlite3` (se puede cambiar con `INTELLIGENCE_DB_PATH`) y no se sube al repositorio. Comandos iniciales:
+El almacenamiento SQLite y las herramientas de ingesta permanecen disponibles solo para desarrollo futuro; no forman parte del flujo web de la demo. No se necesitan ni se ejecutan para ver datos actuales.
 
 ```powershell
-python -m src.intelligence.cli overview
-python -m src.intelligence.cli football-data --league-code E0 --season-code 2526
-$env:ODDS_API_KEY = "tu-clave"
-python -m src.intelligence.cli odds --sport-key soccer_epl --region eu --markets h2h
+# Las herramientas CLI de almacenamiento histórico están fuera del flujo de demo.
+# Para consultar cuotas actuales, usa la web o el cliente principal.
+python main.py --sport soccer_epl --region eu --market h2h
 ```
 
-El backend expone `/api/intelligence/overview`, `/api/intelligence/trends?hours=24&sport_key=soccer_epl`, `/api/intelligence/search?q=Arsenal` y `/api/intelligence/history?q=Arsenal`. Las respuestas de cuotas nuevas recibidas por el servidor se guardan como snapshots; las tendencias requieren al menos dos observaciones del mismo mercado. Cada consulta nueva al proveedor puede consumir créditos. La ingesta histórica es manual por ahora, no un rastreador web permanente.
+La web expone `/api/status`, `/api/sports`, `/api/events` y `/api/search`. Las dos últimas consultan cuotas del proveedor de forma puntual y usan una caché temporal de proceso de 60 segundos; las respuestas no se guardan como snapshots.
 
 Esto es una base de inteligencia, no un modelo ya entrenado: cada deporte necesita históricos suficientes, resultados correctamente asociados y evaluación fuera de muestra antes de mostrar pronósticos. La publicación actual de GitLab Pages es solo estática; estos endpoints funcionan al ejecutar Flask localmente o desplegar el backend. No se rastrean indiscriminadamente sitios, blogs o casas de apuestas. Cada fuente nueva requiere un conector compatible que respete sus APIs, licencias, permisos y límites; los alias entre proveedores deben revisarse para no fusionar entidades incorrectas. SQLite sirve para empezar en local; para despliegue multiusuario con volumen, convendrá pasar el almacenamiento a PostgreSQL y ejecutar la ingesta en tareas programadas.
 

@@ -39,7 +39,7 @@ def normalizar_eventos_odds(
         if not isinstance(raw, dict):
             continue
         sport_key = raw.get("sport_key", "")
-        title = sport_title or raw.get("sport_title") or sport_key or "Deporte"
+        title = raw.get("sport_title") or sport_title or sport_key or "Deporte"
         home, away = raw.get("home_team"), raw.get("away_team")
         if not home or not away:
             continue
